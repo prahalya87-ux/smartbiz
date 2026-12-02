@@ -21,7 +21,6 @@ const { ensureTenantSchema } = require('./tenantSchema');
 const { addDefaultCategories } = require('./shopCategories');
 const { createEmailSender, hasEmailDelivery } = require('./emailDelivery');
 const { authenticateLogin } = require('./loginAuthentication');
-const { buildSampleSales } = require('./demoSales');
 const {
   LANGUAGE_CODES: VOICE_LANGUAGES,
   extractVoiceInventory,
@@ -1507,63 +1506,6 @@ app.put('/api/notifications/:id/read', authenticate, wrap(async (req, res) => {
 // ================= END PHASE 3 =================
 
 // ---------- Dashboard (Admin / Manager) ----------
-app.post('/api/demo/sales', authenticate, authorize(...MANAGERS), wrap(async (req, res) => {
-  const [existingRows] = await pool.query(
-    'SELECT COUNT(*) AS sale_count FROM demo_sales WHERE shop_id = ?',
-    [req.user.shop_id]
-  );
-  if (Number(existingRows[0].sale_count) > 0) {
-    throw httpError(409, 'Sample sales have already been added for this shop.');
-  }
-
-  const [products] = await pool.query(
-    `SELECT id, name, sku, purchase_price, selling_price, tax_percentage, status
-     FROM products
-     WHERE shop_id = ? AND status = 'ACTIVE' AND selling_price > 0
-     ORDER BY id`,
-    [req.user.shop_id]
-  );
-  const sales = buildSampleSales(products, new Date());
-  if (!sales.length) throw httpError(400, 'Add an active product with a selling price before creating sample sales.');
-
-  try {
-    await withTransaction(async (conn) => {
-      const [[{ sale_count: currentCount }]] = await conn.query(
-        'SELECT COUNT(*) AS sale_count FROM demo_sales WHERE shop_id = ?',
-        [req.user.shop_id]
-      );
-      if (Number(currentCount) > 0) {
-        throw httpError(409, 'Sample sales have already been added for this shop.');
-      }
-
-      for (const sale of sales) {
-        const [result] = await conn.query(
-          `INSERT INTO demo_sales (shop_id, invoice_number, subtotal, tax_amount, total_amount, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?)`,
-          [req.user.shop_id, sale.invoice_number, sale.subtotal, sale.tax_amount, sale.total_amount, req.user.id, sale.created_at]
-        );
-        await conn.query(
-          `INSERT INTO demo_sale_items
-           (sale_id, product_id, product_name, sku, quantity, unit_price, cost_price, tax_percentage, line_total)
-           VALUES ?`,
-          [sale.items.map((item) => [
-            result.insertId, item.product_id, item.product_name, item.sku, item.quantity,
-            item.unit_price, item.cost_price, item.tax_percentage, item.line_total,
-          ])]
-        );
-      }
-    });
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY' || (err.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint failed/.test(err.message))) {
-      throw httpError(409, 'Sample sales have already been added for this shop.');
-    }
-    throw err;
-  }
-
-  await logAction(req.user.id, 'CREATE_SAMPLE_DATA', 'demo_sales', null, { sale_count: sales.length }, req.ip, req.user.shop_id);
-  res.status(201).json({ message: `${sales.length} sample sales added.`, sale_count: sales.length });
-}));
-
 app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req, res) => {
   const [[totals]] = await pool.query(
     `SELECT COUNT(*) AS total_products,
@@ -1591,46 +1533,21 @@ app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req,
      GROUP BY ym`,
     [req.user.shop_id]
   );
-  const [sampleSalesRows] = await pool.query(
-    `SELECT ${MONTH_FORMAT_SQL('d.created_at')} AS ym,
-       SUM(d.total_amount) AS sales,
-       SUM((si.unit_price - si.cost_price) * si.quantity) AS gross_profit
-     FROM demo_sales d
-     JOIN demo_sale_items si ON si.sale_id = d.id
-     WHERE d.shop_id = ? AND d.created_at >= ${SIX_MONTHS_AGO_SQL}
-     GROUP BY ym`,
-    [req.user.shop_id]
-  );
-  const [[{ sampleSaleCount }]] = await pool.query(
-    'SELECT COUNT(*) AS sampleSaleCount FROM demo_sales WHERE shop_id = ?',
-    [req.user.shop_id]
-  );
   const salesBy = Object.fromEntries(salesRows.map((r) => [r.ym, {
     sales: Number(r.sales),
     grossProfit: r.gross_profit === null ? null : Number(r.gross_profit),
   }]));
-  const sampleSalesBy = Object.fromEntries(sampleSalesRows.map((r) => [r.ym, {
-    sales: Number(r.sales),
-    grossProfit: r.gross_profit === null ? null : Number(r.gross_profit),
-  }]));
   const months = [];
-  const sampleMonths = [];
   const now = new Date();
   for (let i = 6; i >= 0; i -= 1) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const monthSales = salesBy[ym];
-    const sampleMonthSales = sampleSalesBy[ym];
     const month = d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
     months.push({
       month,
       sales: monthSales?.sales || 0,
       gross_profit: monthSales ? monthSales.grossProfit : 0,
-    });
-    sampleMonths.push({
-      month,
-      sales: sampleMonthSales?.sales || 0,
-      gross_profit: sampleMonthSales ? sampleMonthSales.grossProfit : 0,
     });
   }
 
@@ -1650,27 +1567,11 @@ app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req,
      ORDER BY sold_qty DESC, p.name ASC LIMIT 5`,
     [req.user.shop_id, req.user.shop_id]
   );
-  const [sampleTopSelling] = await pool.query(
-    `SELECT si.product_name AS name, si.sku, MAX(si.unit_price) AS selling_price,
-       COALESCE(MAX(p.current_stock), 0) AS remaining_qty, SUM(si.quantity) AS sold_qty
-     FROM demo_sale_items si
-     JOIN demo_sales d ON d.id = si.sale_id
-     LEFT JOIN products p ON p.id = si.product_id AND p.shop_id = d.shop_id
-     WHERE d.shop_id = ?
-     GROUP BY si.product_name, si.sku
-     ORDER BY sold_qty DESC, si.product_name ASC LIMIT 5`,
-    [req.user.shop_id]
-  );
-
   res.json({
     ...totals,
     months,
     hasSales: months.some((month) => month.sales > 0),
     topSelling,
-    sampleMonths,
-    hasSampleSales: Number(sampleSaleCount) > 0,
-    sampleSaleCount: Number(sampleSaleCount),
-    sampleTopSelling,
     lowStock,
   });
 }));
@@ -1946,61 +1847,9 @@ async function seed() {
       if (r.affectedRows === 1 && stock > 0) await changeStock(pool, r.insertId, stock, 'PURCHASE', admin.id, 'Opening stock');
     }
     const [[cashier]] = await pool.query("SELECT id FROM users WHERE email = 'cashier@smartbiz.com'");
-    await seedDemoHistory(admin.id, cashier.id);
     await syncAlerts();
     console.log('Seeded 5 categories, 5 suppliers, 25 products and alerts');
 
-    // ----- Demo sales across the last 7 months (runs once, so charts have data) -----
-    const [[{ saleCount }]] = await pool.query('SELECT COUNT(*) AS saleCount FROM sales');
-    if (saleCount === 0) {
-      const [[cashier]] = await pool.query("SELECT id FROM users WHERE email = 'cashier@smartbiz.com'");
-      const [prodRows] = await pool.query(
-        "SELECT id, selling_price, purchase_price, tax_percentage FROM products WHERE status = 'ACTIVE'");
-      const methods = ['CASH', 'CARD', 'UPI'];
-      const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-      const now = new Date();
-      let inv = 1000;
-      let made = 0;
-      for (let m = 6; m >= 0; m -= 1) {
-        const base = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        const daysInMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
-        const lastDay = m === 0 ? now.getDate() : daysInMonth; // current month: nothing in the future
-        const salesCount = Math.max(Math.round((lastDay / daysInMonth) * 14), 4);
-        for (let s = 0; s < salesCount; s += 1) {
-          const day = Math.max(1, Math.round(((s + 0.5) / salesCount) * lastDay));
-          const when = new Date(base.getFullYear(), base.getMonth(), day, rand(9, 20), rand(0, 59), rand(0, 59));
-          if (when > now) continue;
-          const itemCount = rand(1, 4);
-          let subtotal = 0;
-          let taxAmount = 0;
-          const items = [];
-          for (let i = 0; i < itemCount; i += 1) {
-            const p = prodRows[rand(0, prodRows.length - 1)];
-            const qty = rand(1, 4);
-            const line = qty * p.selling_price;
-            const tax = (line * p.tax_percentage) / 100;
-            items.push({ id: p.id, qty, unit: p.selling_price, cost: p.purchase_price, taxPct: p.tax_percentage, line, tax });
-            subtotal += line;
-            taxAmount += tax;
-          }
-          const final = subtotal + taxAmount;
-          inv += 1;
-          made += 1;
-          const [saleRes] = await pool.query(
-            `INSERT INTO sales (invoice_number, cashier_id, subtotal, tax_amount, discount, final_amount,
-               amount_paid, payment_method, payment_status, status, created_at)
-             VALUES (?,?,?,?,0,?,?,?,'PAID','COMPLETED',?)`,
-            [`INV-${String(inv).padStart(5, '0')}`, cashier.id, subtotal, taxAmount, final, final, methods[rand(0, 2)], when]);
-          for (const it of items) {
-            await pool.query(
-              `INSERT INTO sale_items (sale_id, product_id, quantity, unit_price, cost_price, tax_percentage, line_total)
-               VALUES (?,?,?,?,?,?,?)`,
-              [saleRes.insertId, it.id, it.qty, it.unit, it.cost, it.taxPct, it.line]);
-          }
-        }
-      }
-      console.log(`Seeded ${made} demo sales across the last 7 months`);
-    }
   } catch (err) {
     console.error('Seed failed:', err.message);
   } finally {

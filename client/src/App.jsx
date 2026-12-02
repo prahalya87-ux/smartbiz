@@ -1334,25 +1334,7 @@ function AnalyticsDashboard() {
   const { user } = useAuth();
   const dash = useApi('/dashboard');
   const d = dash.data;
-  const hasRealTopSelling = Boolean(d?.topSelling?.length);
-  const topSellingList = hasRealTopSelling ? d.topSelling : d?.sampleTopSelling || [];
-  const showingSampleTopSelling = !hasRealTopSelling && Boolean(d?.hasSampleSales);
-  const [confirmSampleSales, setConfirmSampleSales] = useState(false);
-  const [addingSampleSales, setAddingSampleSales] = useState(false);
-
-  const addSampleSales = async () => {
-    setConfirmSampleSales(false);
-    setAddingSampleSales(true);
-    try {
-      const { data } = await api.post('/demo/sales');
-      toast.success(data.message);
-      dash.reload();
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    } finally {
-      setAddingSampleSales(false);
-    }
-  };
+  const topSellingList = d?.topSelling || [];
 
   return (
     <>
@@ -1371,37 +1353,6 @@ function AnalyticsDashboard() {
             </div>
 
             <SalesProfitCharts months={d.months} topSelling={d.topSelling} hasSales={d.hasSales} />
-
-            <section className="mb-3" aria-labelledby="sample-sales-heading">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <div>
-                  <h2 id="sample-sales-heading" className="h6 mb-1">Sample sales</h2>
-                  <p className="small text-secondary mb-0">
-                    Separate from real sales, inventory, and reports.
-                  </p>
-                </div>
-                {!d.hasSampleSales && (
-                  <button className="btn btn-outline-primary" disabled={addingSampleSales}
-                    onClick={() => setConfirmSampleSales(true)}>
-                    {addingSampleSales ? 'Adding sample sales...' : 'Add sample sales'}
-                  </button>
-                )}
-              </div>
-              {d.hasSampleSales && (
-                <>
-                  <div className="small text-secondary mb-2">
-                    {d.sampleSaleCount} sample transactions; not included in real sales totals.
-                  </div>
-                  <SalesProfitCharts
-                    months={d.sampleMonths}
-                    topSelling={d.sampleTopSelling}
-                    hasSales={d.hasSampleSales}
-                    emptyMessage="No sample sales recorded."
-                    titlePrefix="Sample"
-                  />
-                </>
-              )}
-            </section>
 
             <div className="row g-3">
               <div className="col-lg-6">
@@ -1435,10 +1386,7 @@ function AnalyticsDashboard() {
               <div className="col-lg-6">
                 <div className="card border-0 shadow-sm h-100">
                   <div className="d-flex justify-content-between align-items-center p-3 pb-2">
-                    <div>
-                      <span className="fw-semibold">{showingSampleTopSelling ? 'Top Selling List (sample)' : 'Top Selling List'}</span>
-                      {showingSampleTopSelling && <div className="small text-secondary">Sample data; no real sales recorded yet.</div>}
-                    </div>
+                    <span className="fw-semibold">Top Selling List</span>
                     <Link to="/products" className="small">View all</Link>
                   </div>
                   {topSellingList.length === 0 ? (
@@ -1466,13 +1414,6 @@ function AnalyticsDashboard() {
           </>
         )}
       </DataState>
-      {confirmSampleSales && (
-        <ConfirmModal
-          message="Add a sample sales history covering the last seven months? It will be stored separately and will not change real sales, inventory, or reports. It can only be added once for this shop."
-          onConfirm={addSampleSales}
-          onCancel={() => setConfirmSampleSales(false)}
-        />
-      )}
     </>
   );
 }

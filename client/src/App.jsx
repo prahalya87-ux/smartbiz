@@ -1334,6 +1334,9 @@ function AnalyticsDashboard() {
   const { user } = useAuth();
   const dash = useApi('/dashboard');
   const d = dash.data;
+  const hasRealTopSelling = Boolean(d?.topSelling?.length);
+  const topSellingList = hasRealTopSelling ? d.topSelling : d?.sampleTopSelling || [];
+  const showingSampleTopSelling = !hasRealTopSelling && Boolean(d?.hasSampleSales);
   const [confirmSampleSales, setConfirmSampleSales] = useState(false);
   const [addingSampleSales, setAddingSampleSales] = useState(false);
 
@@ -1396,30 +1399,6 @@ function AnalyticsDashboard() {
                     emptyMessage="No sample sales recorded."
                     titlePrefix="Sample"
                   />
-                  <div className="card border-0 shadow-sm mt-3">
-                    <div className="p-3 pb-2 fw-semibold">Sample Top Selling List</div>
-                    {d.sampleTopSelling.length === 0 ? (
-                      <div className="p-3 pt-0 text-secondary small">No sample sales yet.</div>
-                    ) : (
-                      <div className="table-responsive">
-                        <table className="table table-sm align-middle mb-0">
-                          <thead className="text-secondary small">
-                            <tr><th className="ps-3">Name</th><th>Sold qty</th><th>Remaining qty</th><th className="pe-3">Price</th></tr>
-                          </thead>
-                          <tbody>
-                            {d.sampleTopSelling.map((product) => (
-                              <tr key={product.sku}>
-                                <td className="ps-3">{product.name}</td>
-                                <td>{product.sold_qty}</td>
-                                <td>{product.remaining_qty}</td>
-                                <td className="pe-3">{money(product.selling_price)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
                 </>
               )}
             </section>
@@ -1456,18 +1435,21 @@ function AnalyticsDashboard() {
               <div className="col-lg-6">
                 <div className="card border-0 shadow-sm h-100">
                   <div className="d-flex justify-content-between align-items-center p-3 pb-2">
-                    <span className="fw-semibold">Top Selling List</span>
+                    <div>
+                      <span className="fw-semibold">{showingSampleTopSelling ? 'Top Selling List (sample)' : 'Top Selling List'}</span>
+                      {showingSampleTopSelling && <div className="small text-secondary">Sample data; no real sales recorded yet.</div>}
+                    </div>
                     <Link to="/products" className="small">View all</Link>
                   </div>
-                  {d.topSelling.length === 0 ? (
+                  {topSellingList.length === 0 ? (
                     <Empty text="No sales yet." />
                   ) : (
                     <div className="table-responsive">
                       <table className="table table-sm align-middle mb-0">
                         <thead className="text-secondary small"><tr><th className="ps-3">Name</th><th>Sold qty</th><th>Remaining qty</th><th className="pe-3">Price</th></tr></thead>
                         <tbody>
-                          {d.topSelling.map((p) => (
-                            <tr key={p.id}>
+                          {topSellingList.map((p) => (
+                            <tr key={p.id || p.sku || p.name}>
                               <td className="ps-3">{p.name}</td>
                               <td>{p.sold_qty}</td>
                               <td>{p.remaining_qty}</td>

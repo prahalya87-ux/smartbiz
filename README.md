@@ -175,6 +175,8 @@ geolocation and review or edit the resulting address before submitting.
 Reverse-geocoding uses OpenStreetMap Nominatim. SmartBiz does not send
 email-verification links; password recovery uses a one-time email code. No demo
 accounts are created automatically.
+Login requires an active shop membership; a valid password without one receives
+a shop-access message instead of an invalid-password error.
 
 On startup, existing unassigned records are placed into one
 `Existing SmartBiz Shop` only when the database has no shops yet. Existing

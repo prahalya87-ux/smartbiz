@@ -20,6 +20,7 @@ const { getMysqlSslOptions } = require('./mysqlSsl');
 const { ensureTenantSchema } = require('./tenantSchema');
 const { addDefaultCategories } = require('./shopCategories');
 const { createEmailSender, hasEmailDelivery } = require('./emailDelivery');
+const { authenticateLogin } = require('./loginAuthentication');
 const {
   LANGUAGE_CODES: VOICE_LANGUAGES,
   extractVoiceInventory,
@@ -369,19 +370,21 @@ app.post(
   async (req, res, next) => {
     try {
       const { email, password } = req.body;
-      const [rows] = await pool.query(
-        `SELECT u.id, u.name, u.email, u.password_hash, u.is_active,
-           sm.shop_id, sm.role, s.shop_code, s.shop_name
-         FROM users u
-         JOIN shop_members sm ON sm.user_id = u.id AND sm.status = 'ACTIVE'
-         JOIN shops s ON s.id = sm.shop_id
-         WHERE u.email = ?
-         ORDER BY sm.created_at, sm.id LIMIT 1`,
-        [email]
-      );
-      const user = rows[0];
-      const ok = user && user.is_active && (await bcrypt.compare(password, user.password_hash));
-      if (!ok) return res.status(401).json({ message: 'Invalid email or password.' }); // same message for both cases
+      const result = await authenticateLogin({
+        query: (sql, params) => pool.query(sql, params),
+        comparePassword: bcrypt.compare,
+        email,
+        password,
+      });
+      if (result.type === 'invalid-credentials') {
+        return res.status(401).json({ message: 'Invalid email or password.' });
+      }
+      if (result.type === 'no-active-shop') {
+        return res.status(403).json({
+          message: 'Your password is correct, but this account has no active shop access. Contact the shop administrator.',
+        });
+      }
+      const { user } = result;
       await logAction(user.id, 'LOGIN', 'user', user.id, null, req.ip, user.shop_id);
       res.json({
         token: signToken(user),

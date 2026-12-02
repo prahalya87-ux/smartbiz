@@ -18,7 +18,6 @@ const { answerLocalQuestion } = require('./aiLocalAssistant');
 const { isSupportedBarcode, lookupBarcode } = require('./barcodeCatalog');
 const { getMysqlSslOptions } = require('./mysqlSsl');
 const { ensureTenantSchema } = require('./tenantSchema');
-const { createGoogleIdentityVerifier } = require('./googleIdentity');
 const { addDefaultCategories } = require('./shopCategories');
 const { createEmailSender, hasEmailDelivery } = require('./emailDelivery');
 const {
@@ -39,7 +38,6 @@ const MYSQL_URL = process.env.MYSQL_URL;
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'smartbiz.db');
 const useMysql = Boolean(MYSQL_URL);
 const passwordResetSecret = process.env.PASSWORD_RESET_SECRET || process.env.JWT_SECRET;
-const verifyGoogleIdentity = createGoogleIdentityVerifier({ clientId: process.env.GOOGLE_CLIENT_ID });
 const smtpHost = process.env.SMTP_HOST;
 const smtpPort = Number(process.env.SMTP_PORT || 587);
 const smtpUser = process.env.SMTP_USER;
@@ -399,76 +397,6 @@ app.post(
 );
 
 app.post(
-  '/api/auth/google-login',
-  loginLimiter,
-  body('credential').isString().isLength({ min: 1, max: 8192 }).withMessage('Google credential is required.'),
-  validate,
-  async (req, res, next) => {
-    try {
-      const identity = await verifyGoogleIdentity(req.body.credential);
-      const [accounts] = await pool.query(
-        'SELECT id, email, google_sub, is_active FROM users WHERE email = ? OR google_sub = ?',
-        [identity.email, identity.sub]
-      );
-      if (accounts.length > 1) {
-        return res.status(401).json({ message: 'This Google account is linked to a different SmartBiz account.' });
-      }
-      const account = accounts[0];
-      if (!account) {
-        return res.json({
-          registrationRequired: true,
-          profile: { name: identity.name, email: identity.email },
-        });
-      }
-      if (!account.is_active) {
-        return res.status(403).json({ message: 'This account is unavailable. Please contact the administrator.' });
-      }
-      if (account.google_sub && account.google_sub !== identity.sub) {
-        return res.status(401).json({ message: 'This Google account is not linked to your SmartBiz account.' });
-      }
-
-      const [memberships] = await pool.query(
-        `SELECT u.id, u.name, u.email, u.google_sub, u.is_active,
-           sm.shop_id, sm.role, s.shop_code, s.shop_name
-         FROM users u
-         JOIN shop_members sm ON sm.user_id = u.id AND sm.status = 'ACTIVE'
-         JOIN shops s ON s.id = sm.shop_id
-         WHERE u.id = ?
-         ORDER BY sm.created_at, sm.id LIMIT 1`,
-        [account.id]
-      );
-      const user = memberships[0];
-      if (!user) {
-        return res.status(403).json({ message: 'This account is unavailable. Please contact the administrator.' });
-      }
-      if (!user.google_sub) {
-        const [linkResult] = await pool.query(
-          'UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL',
-          [identity.sub, user.id]
-        );
-        if (!linkResult.affectedRows) {
-          const [[linkedAccount]] = await pool.query('SELECT google_sub FROM users WHERE id = ?', [user.id]);
-          if (linkedAccount?.google_sub !== identity.sub) {
-            return res.status(401).json({ message: 'This Google account is not linked to your SmartBiz account.' });
-          }
-        }
-      }
-
-      await logAction(user.id, 'LOGIN', 'user', user.id, { method: 'GOOGLE' }, req.ip, user.shop_id);
-      return res.json({
-        token: signToken(user),
-        user: {
-          id: user.id, name: user.name, email: user.email, role: user.role,
-          shop_id: user.shop_id, shop_code: user.shop_code, shop_name: user.shop_name,
-        },
-      });
-    } catch (err) {
-      return next(err);
-    }
-  }
-);
-
-app.post(
   '/api/auth/forgot-password',
   passwordResetRequestIpLimiter,
   passwordResetRequestEmailLimiter,
@@ -618,8 +546,6 @@ app.post(
   signupLimiter,
   body('name').trim().notEmpty().isLength({ max: 100 }).withMessage('Name is required and must be 100 characters or fewer.'),
   body('email').trim().toLowerCase().isEmail().isLength({ max: 150 }).withMessage('Please enter a valid email address (maximum 150 characters).'),
-  body('googleCredential').optional()
-    .isString().isLength({ min: 1, max: 8192 }).withMessage('Google credential is invalid.'),
   body('phone').trim().matches(/^[+0-9() .-]{7,20}$/).withMessage('Enter a valid phone number.'),
   body('password')
     .isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 1 })
@@ -644,13 +570,6 @@ app.post(
         name, email, phone, password, shopName, shopType, address,
         country, state, city, area, pincode, latitude, longitude,
       } = req.body;
-      const googleIdentity = req.body.googleCredential
-        ? await verifyGoogleIdentity(req.body.googleCredential)
-        : null;
-      if (googleIdentity && googleIdentity.email !== email) {
-        throw httpError(400, 'The Google account email does not match the registration email.');
-      }
-
       conn = await pool.getConnection();
       const passwordHash = await bcrypt.hash(password, 10);
       await conn.beginImmediateTransaction();
@@ -663,8 +582,8 @@ app.post(
       }
 
       const [result] = await conn.query(
-        'INSERT INTO users (name, email, phone, password_hash, role_id, is_active, google_sub) VALUES (?,?,?,?,?,1,?)',
-        [name, email, phone, passwordHash, roleRow.id, googleIdentity?.sub || null]
+        'INSERT INTO users (name, email, phone, password_hash, role_id, is_active) VALUES (?,?,?,?,?,1)',
+        [name, email, phone, passwordHash, roleRow.id]
       );
       const shopId = randomUUID();
       let shopCode;

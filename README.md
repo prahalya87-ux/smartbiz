@@ -146,6 +146,15 @@ production domain and any retained Netlify domain can both be allowed. The
 checked-in [Netlify configuration](./netlify.toml) remains available as an
 alternative static-hosting setup.
 
+Google sign-in requires a Google OAuth web client. Add the deployed Vercel
+origin (and `http://localhost:5173` for local development) to its authorized
+JavaScript origins. Set `VITE_GOOGLE_CLIENT_ID` in Vercel and set
+`GOOGLE_CLIENT_ID` in Render to the same client ID, then redeploy both
+services. No Google client secret is used by this ID-token flow. New Google
+users complete the normal shop registration form and choose a password;
+existing accounts can link Google by signing in with the account's verified
+email.
+
 The Render blueprint runs the API in production and requires `MYSQL_URL` to be
 set in the Render service's environment settings. Set it to the private
 connection URL for the chosen MySQL-compatible provider; do not commit it or

@@ -4,10 +4,13 @@ import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocat
 import axios from 'axios';
 import { Bar, Pie } from 'react-chartjs-2';
 import { ArcElement, BarController, BarElement, CategoryScale, Chart as ChartJS, Legend, LinearScale, PieController, Tooltip } from 'chart.js';
+import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { ToastContainer, toast } from 'react-toastify';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap-icons/font/bootstrap-icons.css';
 import 'react-toastify/dist/ReactToastify.css';
+
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 // ---------- API helper ----------
 const api = axios.create({
@@ -23,7 +26,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    const isAuthCall = /\/auth\/(login|signup)$/.test(err.config?.url || '');
+    const isAuthCall = /\/auth\/(login|signup|google-login)$/.test(err.config?.url || '');
     if (err.response?.status === 401 && !isAuthCall) {
       localStorage.removeItem('token');
       if (window.location.pathname !== '/login') window.location.href = '/login';
@@ -33,7 +36,7 @@ api.interceptors.response.use(
 );
 
 const getErrorMessage = (err) => {
-  const isAccountRoute = /^\/auth\/(login|signup|forgot-password|reset-password|change-password)$/.test(err.config?.url || '');
+  const isAccountRoute = /^\/auth\/(login|signup|google-login|forgot-password|reset-password|change-password)$/.test(err.config?.url || '');
   if (err.response?.status === 404 && isAccountRoute) {
     return 'The account service is missing on the server. Please ask the administrator to deploy the latest SmartBiz API.';
   }
@@ -74,6 +77,7 @@ const useAuth = () => useContext(AuthContext);
 function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [pendingGoogleSignup, setPendingGoogleSignup] = useState(null);
 
   useEffect(() => {
     if (!localStorage.getItem('token')) {
@@ -91,13 +95,27 @@ function AuthProvider({ children }) {
     const res = await api.post('/auth/login', { email, password });
     localStorage.setItem('token', res.data.token);
     setUser(res.data.user);
+    setPendingGoogleSignup(null);
     return res.data.user;
+  };
+
+  const googleLogin = async (credential) => {
+    const res = await api.post('/auth/google-login', { credential });
+    if (res.data.registrationRequired) {
+      setPendingGoogleSignup({ credential, profile: res.data.profile });
+      return res.data;
+    }
+    localStorage.setItem('token', res.data.token);
+    setUser(res.data.user);
+    setPendingGoogleSignup(null);
+    return res.data;
   };
 
   const signup = async (registration) => {
     const res = await api.post('/auth/signup', registration);
     localStorage.setItem('token', res.data.token);
     setUser(res.data.user);
+    setPendingGoogleSignup(null);
     return res.data.user;
   };
 
@@ -116,9 +134,12 @@ function AuthProvider({ children }) {
     }
     localStorage.removeItem('token');
     setUser(null);
+    setPendingGoogleSignup(null);
   };
 
-  return <AuthContext.Provider value={{ user, loading, login, signup, acceptInvitation, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{
+    user, loading, login, googleLogin, signup, pendingGoogleSignup, acceptInvitation, logout,
+  }}>{children}</AuthContext.Provider>;
 }
 
 // ---------- Route protection ----------
@@ -142,7 +163,7 @@ function ProtectedRoute({ roles, children }) {
 
 // ---------- Login ----------
 function Login() {
-  const { user, login } = useAuth();
+  const { user, login, googleLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ email: '', password: '' });
@@ -163,6 +184,24 @@ function Login() {
       toast.error(getErrorMessage(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleSuccess = async (response) => {
+    if (!response.credential) {
+      toast.error('Google did not return a sign-in credential. Please try again.');
+      return;
+    }
+    try {
+      const result = await googleLogin(response.credential);
+      if (result.registrationRequired) {
+        navigate('/register', { replace: true });
+        return;
+      }
+      toast.success(`Welcome back, ${result.user.name}!`);
+      navigate(location.state?.from?.pathname || '/dashboard', { replace: true });
+    } catch (err) {
+      toast.error(getErrorMessage(err));
     }
   };
 
@@ -189,14 +228,37 @@ function Login() {
             <label htmlFor="password" className="form-label">Password</label>
             <input id="password" name="password" type="password" className="form-control" required
               autoComplete="current-password" value={form.password} onChange={handleChange} />
-            <div className="text-end mt-1">
-              <Link to="/forgot-password" state={{ email: form.email }} className="small">Forgot password?</Link>
-            </div>
           </div>
           <button className="btn btn-primary w-100" disabled={submitting}>
             {submitting ? 'Signing in...' : 'Sign in'}
           </button>
         </form>
+
+        <div className="d-flex align-items-center gap-3 my-3" aria-hidden="true">
+          <hr className="flex-grow-1 my-0" />
+          <span className="small text-secondary">or</span>
+          <hr className="flex-grow-1 my-0" />
+        </div>
+        {googleClientId ? (
+          <div className="d-flex justify-content-center">
+            <GoogleLogin
+              onSuccess={handleGoogleSuccess}
+              onError={() => toast.error('Google sign-in failed. Please try again.')}
+              text="continue_with"
+              size="large"
+              width="300"
+            />
+          </div>
+        ) : (
+          <div className="d-grid gap-2">
+            <button type="button" className="btn btn-outline-secondary" disabled>
+              Continue with Google
+            </button>
+            <div className="text-center text-warning small" role="status">
+              Google sign-in is not configured for this deployment. Please contact the administrator.
+            </div>
+          </div>
+        )}
 
         <p className="text-center text-secondary small mt-3 mb-0">
           New to SmartBiz? <Link to="/register">Create an account</Link>
@@ -334,13 +396,15 @@ function ResetPassword() {
 }
 
 function Register() {
-  const { user, signup } = useAuth();
+  const { user, signup, pendingGoogleSignup } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({
-    name: '', email: '', phone: '', password: '', confirmPassword: '',
+  const [form, setForm] = useState(() => ({
+    name: pendingGoogleSignup?.profile.name || '',
+    email: pendingGoogleSignup?.profile.email || '',
+    phone: '', password: '', confirmPassword: '',
     shopName: '', shopType: 'Kirana', address: '', country: 'India',
     state: '', city: '', area: '', pincode: '', latitude: '', longitude: '',
-  });
+  }));
   const [submitting, setSubmitting] = useState(false);
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [locationMessage, setLocationMessage] = useState('');
@@ -411,7 +475,10 @@ function Register() {
     setSubmitting(true);
     try {
       const { confirmPassword, ...registration } = form;
-      const newUser = await signup(registration);
+      const newUser = await signup({
+        ...registration,
+        ...(pendingGoogleSignup ? { googleCredential: pendingGoogleSignup.credential } : {}),
+      });
       setRegistrationResult(newUser);
       toast.success(`Welcome to SmartBiz, ${newUser.name}!`);
     } catch (err) {
@@ -453,6 +520,11 @@ function Register() {
           <h1 className="h4 mt-2 mb-0">Register your shop</h1>
           <p className="text-secondary small mb-0">Create an owner account and a separate SmartBiz workspace</p>
         </div>
+        {pendingGoogleSignup && (
+          <div className="alert alert-info py-2" role="status">
+            Google verified your email. Complete your shop details and choose a password for either sign-in method.
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="row g-3">
           <div className="col-12"><h2 className="h6 mb-0">Owner details</h2></div>
           <div className="col-md-6">
@@ -463,7 +535,7 @@ function Register() {
           <div className="col-md-6">
             <label htmlFor="register-email" className="form-label">Email address</label>
             <input id="register-email" name="email" type="email" className="form-control" required maxLength={150}
-              autoComplete="email" value={form.email} onChange={handleChange} />
+              autoComplete="email" value={form.email} onChange={handleChange} readOnly={Boolean(pendingGoogleSignup)} />
           </div>
           <div className="col-md-6">
             <label htmlFor="register-phone" className="form-label">Phone number</label>
@@ -3002,7 +3074,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
       <BrowserRouter>
         <AuthProvider>
-          <App />
+          {googleClientId ? (
+            <GoogleOAuthProvider clientId={googleClientId}>
+              <App />
+            </GoogleOAuthProvider>
+          ) : <App />}
           <ToastContainer position="top-right" autoClose={3500} />
         </AuthProvider>
       </BrowserRouter>

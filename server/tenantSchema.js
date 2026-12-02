@@ -235,6 +235,21 @@ async function ensureTenantSchema(query, useMysql) {
   if (!userColumns.has('phone')) {
     await query(`ALTER TABLE users ADD COLUMN phone ${useMysql ? 'VARCHAR(20)' : 'TEXT'}`);
   }
+  if (!userColumns.has('google_sub')) {
+    await query(`ALTER TABLE users ADD COLUMN google_sub ${useMysql ? 'VARCHAR(255)' : 'TEXT'}`);
+  }
+
+  if (useMysql) {
+    const [indexes] = await query('SHOW INDEX FROM users WHERE Key_name = ?', ['uq_users_google_sub']);
+    if (!indexes.length) {
+      await query('CREATE UNIQUE INDEX uq_users_google_sub ON users (google_sub)');
+    }
+  } else {
+    const indexes = await sqliteUniqueIndexes(query, 'users');
+    if (!indexes.some((columns) => columns.length === 1 && columns[0] === 'google_sub')) {
+      await query('CREATE UNIQUE INDEX IF NOT EXISTS "uq_users_google_sub" ON "users" ("google_sub")');
+    }
+  }
 
   for (const table of TENANT_TABLES) {
     const columns = await tableColumns(query, table, useMysql);

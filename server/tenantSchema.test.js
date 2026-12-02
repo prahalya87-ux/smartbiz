@@ -52,6 +52,24 @@ describe('shop schema migration', () => {
     db.close();
   });
 
+  it('adds a unique Google identity column to an existing users table', async () => {
+    const { db, query } = createDatabase();
+    db.exec('ALTER TABLE users DROP COLUMN google_sub');
+
+    await ensureTenantSchema(query, false);
+
+    assert.ok(db.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'google_sub'));
+    const insertUser = db.prepare(
+      'INSERT INTO users (name, email, password_hash, google_sub, role_id) VALUES (?, ?, ?, ?, ?)'
+    );
+    insertUser.run('Owner One', 'one@example.test', 'hash', 'google-subject', 1);
+    assert.throws(
+      () => insertUser.run('Owner Two', 'two@example.test', 'hash', 'google-subject', 1),
+      /UNIQUE constraint failed/
+    );
+    db.close();
+  });
+
   it('refuses to start when business data has no owner and no shop exists', async () => {
     const { db, query } = createDatabase();
     db.prepare('INSERT INTO categories (name) VALUES (?)').run('Unassigned');

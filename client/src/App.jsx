@@ -1233,8 +1233,9 @@ ChartJS.register(BarController, PieController, CategoryScale, LinearScale, BarEl
 const CHART_COLORS = ['#1e3a8a', '#10b981', '#8b5e3c', '#f97316', '#94a3b8'];
 const shortMoney = (n) => (n >= 100000 ? `${(n / 100000).toFixed(1)}L` : n >= 1000 ? `${(n / 1000).toFixed(0)}k` : String(n));
 
-function SalesProfitCharts({ months, topSelling, hasSales, emptyMessage = 'No sales recorded yet.' }) {
+function SalesProfitCharts({ months, topSelling, hasSales, emptyMessage = 'No sales recorded yet.', titlePrefix = '' }) {
   const now = new Date();
+  const sectionPrefix = titlePrefix ? `${titlePrefix} ` : '';
   const labels = months.length
     ? months.map((month) => month.month)
     : Array.from({ length: 7 }, (_, index) => {
@@ -1279,7 +1280,7 @@ function SalesProfitCharts({ months, topSelling, hasSales, emptyMessage = 'No sa
     <div className="row g-3 mb-4">
       <div className="col-lg-8">
         <div className="card border-0 shadow-sm h-100 p-3">
-          <div className="fw-semibold mb-2">Sales &amp; Gross Profit <span className="text-secondary small fw-normal">(last 7 months)</span></div>
+          <div className="fw-semibold mb-2">{sectionPrefix}Sales &amp; Gross Profit <span className="text-secondary small fw-normal">(last 7 months)</span></div>
           <div className="position-relative" style={{ height: 260 }}>
             <Bar data={performanceData} options={salesOptions} />
             {!hasSales && (
@@ -1295,7 +1296,7 @@ function SalesProfitCharts({ months, topSelling, hasSales, emptyMessage = 'No sa
       </div>
       <div className="col-lg-4">
         <div className="card border-0 shadow-sm h-100 p-3">
-          <div className="fw-semibold mb-2">Top-selling products</div>
+          <div className="fw-semibold mb-2">{sectionPrefix}Top-selling products</div>
           <div className="position-relative" style={{ height: 260 }}>
             <Pie data={productData} options={productOptions} />
             {!topSelling.length && (
@@ -1333,6 +1334,22 @@ function AnalyticsDashboard() {
   const { user } = useAuth();
   const dash = useApi('/dashboard');
   const d = dash.data;
+  const [confirmSampleSales, setConfirmSampleSales] = useState(false);
+  const [addingSampleSales, setAddingSampleSales] = useState(false);
+
+  const addSampleSales = async () => {
+    setConfirmSampleSales(false);
+    setAddingSampleSales(true);
+    try {
+      const { data } = await api.post('/demo/sales');
+      toast.success(data.message);
+      dash.reload();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setAddingSampleSales(false);
+    }
+  };
 
   return (
     <>
@@ -1351,6 +1368,37 @@ function AnalyticsDashboard() {
             </div>
 
             <SalesProfitCharts months={d.months} topSelling={d.topSelling} hasSales={d.hasSales} />
+
+            <section className="mb-3" aria-labelledby="sample-sales-heading">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div>
+                  <h2 id="sample-sales-heading" className="h6 mb-1">Sample sales</h2>
+                  <p className="small text-secondary mb-0">
+                    Separate from real sales, inventory, and reports.
+                  </p>
+                </div>
+                {!d.hasSampleSales && (
+                  <button className="btn btn-outline-primary" disabled={addingSampleSales}
+                    onClick={() => setConfirmSampleSales(true)}>
+                    {addingSampleSales ? 'Adding sample sales...' : 'Add sample sales'}
+                  </button>
+                )}
+              </div>
+              {d.hasSampleSales && (
+                <>
+                  <div className="small text-secondary mb-2">
+                    {d.sampleSaleCount} sample transactions; not included in real sales totals.
+                  </div>
+                  <SalesProfitCharts
+                    months={d.sampleMonths}
+                    topSelling={d.sampleTopSelling}
+                    hasSales={d.hasSampleSales}
+                    emptyMessage="No sample sales recorded."
+                    titlePrefix="Sample"
+                  />
+                </>
+              )}
+            </section>
 
             <div className="row g-3">
               <div className="col-lg-6">
@@ -1412,6 +1460,13 @@ function AnalyticsDashboard() {
           </>
         )}
       </DataState>
+      {confirmSampleSales && (
+        <ConfirmModal
+          message="Add a sample sales history covering the last seven months? It will be stored separately and will not change real sales, inventory, or reports. It can only be added once for this shop."
+          onConfirm={addSampleSales}
+          onCancel={() => setConfirmSampleSales(false)}
+        />
+      )}
     </>
   );
 }

@@ -220,6 +220,37 @@ CREATE TABLE IF NOT EXISTS sale_items (
   FOREIGN KEY (product_id) REFERENCES products(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS demo_sales (
+  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  shop_id CHAR(36) NOT NULL,
+  invoice_number VARCHAR(50) NOT NULL,
+  subtotal DECIMAL(12,2) NOT NULL,
+  tax_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  total_amount DECIMAL(12,2) NOT NULL,
+  created_by INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (shop_id) REFERENCES shops(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id),
+  INDEX idx_demo_sales_shop_date (shop_id, created_at),
+  UNIQUE KEY uq_demo_sales_shop_invoice (shop_id, invoice_number)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS demo_sale_items (
+  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  sale_id INT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NULL,
+  product_name VARCHAR(150) NOT NULL,
+  sku VARCHAR(50) NOT NULL,
+  quantity INT NOT NULL CHECK (quantity > 0),
+  unit_price DECIMAL(10,2) NOT NULL CHECK (unit_price >= 0),
+  cost_price DECIMAL(10,2) NOT NULL CHECK (cost_price >= 0),
+  tax_percentage DECIMAL(5,2) NOT NULL DEFAULT 0,
+  line_total DECIMAL(12,2) NOT NULL,
+  FOREIGN KEY (sale_id) REFERENCES demo_sales(id) ON DELETE CASCADE,
+  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+  INDEX idx_demo_sale_items_sale (sale_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS payments (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   sale_id INT UNSIGNED,

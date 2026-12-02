@@ -204,6 +204,32 @@ CREATE TABLE IF NOT EXISTS sale_items (
   returned_quantity INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS demo_sales (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
+  invoice_number TEXT NOT NULL,
+  subtotal NUMERIC NOT NULL,
+  tax_amount NUMERIC NOT NULL DEFAULT 0,
+  total_amount NUMERIC NOT NULL,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE (shop_id, invoice_number)
+);
+CREATE INDEX IF NOT EXISTS idx_demo_sales_shop_date ON demo_sales(shop_id, created_at);
+
+CREATE TABLE IF NOT EXISTS demo_sale_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sale_id INTEGER NOT NULL REFERENCES demo_sales(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  product_name TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price NUMERIC NOT NULL CHECK (unit_price >= 0),
+  cost_price NUMERIC NOT NULL CHECK (cost_price >= 0),
+  tax_percentage NUMERIC NOT NULL DEFAULT 0,
+  line_total NUMERIC NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   sale_id INTEGER REFERENCES sales(id) ON DELETE CASCADE,

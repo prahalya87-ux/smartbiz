@@ -5,8 +5,10 @@ inventory, reports, and notifications.
 
 The Admin/Manager dashboard charts use shop-scoped sales and gross profit for
 the last seven months and rank products by units sold. New shops start with no
-sample history; sample data is never added automatically. Other roles see empty
-sales-chart states and do not receive management sales data.
+sample history; sample data is never added automatically. Admins and Managers
+can explicitly add a seven-month sample sales history from the dashboard. It is
+stored and displayed separately from real sales, and does not change inventory,
+payments, or real reports. Other roles do not receive management sales data.
 
 Inventory supports in-app camera scanning and handheld barcode scanners that
 type a code into the "Scan & receive stock" flow. Camera access requires

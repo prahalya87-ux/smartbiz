@@ -21,6 +21,7 @@ const { ensureTenantSchema } = require('./tenantSchema');
 const { addDefaultCategories } = require('./shopCategories');
 const { createEmailSender, hasEmailDelivery } = require('./emailDelivery');
 const { authenticateLogin } = require('./loginAuthentication');
+const { buildSampleSales } = require('./demoSales');
 const {
   LANGUAGE_CODES: VOICE_LANGUAGES,
   extractVoiceInventory,
@@ -1506,6 +1507,63 @@ app.put('/api/notifications/:id/read', authenticate, wrap(async (req, res) => {
 // ================= END PHASE 3 =================
 
 // ---------- Dashboard (Admin / Manager) ----------
+app.post('/api/demo/sales', authenticate, authorize(...MANAGERS), wrap(async (req, res) => {
+  const [existingRows] = await pool.query(
+    'SELECT COUNT(*) AS sale_count FROM demo_sales WHERE shop_id = ?',
+    [req.user.shop_id]
+  );
+  if (Number(existingRows[0].sale_count) > 0) {
+    throw httpError(409, 'Sample sales have already been added for this shop.');
+  }
+
+  const [products] = await pool.query(
+    `SELECT id, name, sku, purchase_price, selling_price, tax_percentage, status
+     FROM products
+     WHERE shop_id = ? AND status = 'ACTIVE' AND selling_price > 0
+     ORDER BY id`,
+    [req.user.shop_id]
+  );
+  const sales = buildSampleSales(products, new Date());
+  if (!sales.length) throw httpError(400, 'Add an active product with a selling price before creating sample sales.');
+
+  try {
+    await withTransaction(async (conn) => {
+      const [[{ sale_count: currentCount }]] = await conn.query(
+        'SELECT COUNT(*) AS sale_count FROM demo_sales WHERE shop_id = ?',
+        [req.user.shop_id]
+      );
+      if (Number(currentCount) > 0) {
+        throw httpError(409, 'Sample sales have already been added for this shop.');
+      }
+
+      for (const sale of sales) {
+        const [result] = await conn.query(
+          `INSERT INTO demo_sales (shop_id, invoice_number, subtotal, tax_amount, total_amount, created_by, created_at)
+           VALUES (?,?,?,?,?,?,?)`,
+          [req.user.shop_id, sale.invoice_number, sale.subtotal, sale.tax_amount, sale.total_amount, req.user.id, sale.created_at]
+        );
+        await conn.query(
+          `INSERT INTO demo_sale_items
+           (sale_id, product_id, product_name, sku, quantity, unit_price, cost_price, tax_percentage, line_total)
+           VALUES ?`,
+          [sale.items.map((item) => [
+            result.insertId, item.product_id, item.product_name, item.sku, item.quantity,
+            item.unit_price, item.cost_price, item.tax_percentage, item.line_total,
+          ])]
+        );
+      }
+    });
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY' || (err.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint failed/.test(err.message))) {
+      throw httpError(409, 'Sample sales have already been added for this shop.');
+    }
+    throw err;
+  }
+
+  await logAction(req.user.id, 'CREATE_SAMPLE_DATA', 'demo_sales', null, { sale_count: sales.length }, req.ip, req.user.shop_id);
+  res.status(201).json({ message: `${sales.length} sample sales added.`, sale_count: sales.length });
+}));
+
 app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req, res) => {
   const [[totals]] = await pool.query(
     `SELECT COUNT(*) AS total_products,
@@ -1533,20 +1591,46 @@ app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req,
      GROUP BY ym`,
     [req.user.shop_id]
   );
+  const [sampleSalesRows] = await pool.query(
+    `SELECT ${MONTH_FORMAT_SQL('d.created_at')} AS ym,
+       SUM(d.total_amount) AS sales,
+       SUM((si.unit_price - si.cost_price) * si.quantity) AS gross_profit
+     FROM demo_sales d
+     JOIN demo_sale_items si ON si.sale_id = d.id
+     WHERE d.shop_id = ? AND d.created_at >= ${SIX_MONTHS_AGO_SQL}
+     GROUP BY ym`,
+    [req.user.shop_id]
+  );
+  const [[{ sampleSaleCount }]] = await pool.query(
+    'SELECT COUNT(*) AS sampleSaleCount FROM demo_sales WHERE shop_id = ?',
+    [req.user.shop_id]
+  );
   const salesBy = Object.fromEntries(salesRows.map((r) => [r.ym, {
     sales: Number(r.sales),
     grossProfit: r.gross_profit === null ? null : Number(r.gross_profit),
   }]));
+  const sampleSalesBy = Object.fromEntries(sampleSalesRows.map((r) => [r.ym, {
+    sales: Number(r.sales),
+    grossProfit: r.gross_profit === null ? null : Number(r.gross_profit),
+  }]));
   const months = [];
+  const sampleMonths = [];
   const now = new Date();
   for (let i = 6; i >= 0; i -= 1) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const monthSales = salesBy[ym];
+    const sampleMonthSales = sampleSalesBy[ym];
+    const month = d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
     months.push({
-      month: d.toLocaleString('en-US', { month: 'short' }).toUpperCase(),
+      month,
       sales: monthSales?.sales || 0,
       gross_profit: monthSales ? monthSales.grossProfit : 0,
+    });
+    sampleMonths.push({
+      month,
+      sales: sampleMonthSales?.sales || 0,
+      gross_profit: sampleMonthSales ? sampleMonthSales.grossProfit : 0,
     });
   }
 
@@ -1566,12 +1650,27 @@ app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req,
      ORDER BY sold_qty DESC, p.name ASC LIMIT 5`,
     [req.user.shop_id, req.user.shop_id]
   );
+  const [sampleTopSelling] = await pool.query(
+    `SELECT si.product_name AS name, MAX(si.unit_price) AS selling_price,
+       COALESCE(MAX(p.current_stock), 0) AS remaining_qty, SUM(si.quantity) AS sold_qty
+     FROM demo_sale_items si
+     JOIN demo_sales d ON d.id = si.sale_id
+     LEFT JOIN products p ON p.id = si.product_id AND p.shop_id = d.shop_id
+     WHERE d.shop_id = ?
+     GROUP BY si.product_name, si.sku
+     ORDER BY sold_qty DESC, si.product_name ASC LIMIT 5`,
+    [req.user.shop_id]
+  );
 
   res.json({
     ...totals,
     months,
     hasSales: months.some((month) => month.sales > 0),
     topSelling,
+    sampleMonths,
+    hasSampleSales: Number(sampleSaleCount) > 0,
+    sampleSaleCount: Number(sampleSaleCount),
+    sampleTopSelling,
     lowStock,
   });
 }));

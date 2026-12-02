@@ -1396,6 +1396,30 @@ function AnalyticsDashboard() {
                     emptyMessage="No sample sales recorded."
                     titlePrefix="Sample"
                   />
+                  <div className="card border-0 shadow-sm mt-3">
+                    <div className="p-3 pb-2 fw-semibold">Sample Top Selling List</div>
+                    {d.sampleTopSelling.length === 0 ? (
+                      <div className="p-3 pt-0 text-secondary small">No sample sales yet.</div>
+                    ) : (
+                      <div className="table-responsive">
+                        <table className="table table-sm align-middle mb-0">
+                          <thead className="text-secondary small">
+                            <tr><th className="ps-3">Name</th><th>Sold qty</th><th>Remaining qty</th><th className="pe-3">Price</th></tr>
+                          </thead>
+                          <tbody>
+                            {d.sampleTopSelling.map((product) => (
+                              <tr key={product.sku}>
+                                <td className="ps-3">{product.name}</td>
+                                <td>{product.sold_qty}</td>
+                                <td>{product.remaining_qty}</td>
+                                <td className="pe-3">{money(product.selling_price)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </section>

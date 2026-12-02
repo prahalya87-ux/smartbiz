@@ -1651,7 +1651,7 @@ app.get('/api/dashboard', authenticate, authorize(...MANAGERS), wrap(async (req,
     [req.user.shop_id, req.user.shop_id]
   );
   const [sampleTopSelling] = await pool.query(
-    `SELECT si.product_name AS name, MAX(si.unit_price) AS selling_price,
+    `SELECT si.product_name AS name, si.sku, MAX(si.unit_price) AS selling_price,
        COALESCE(MAX(p.current_stock), 0) AS remaining_qty, SUM(si.quantity) AS sold_qty
      FROM demo_sale_items si
      JOIN demo_sales d ON d.id = si.sale_id

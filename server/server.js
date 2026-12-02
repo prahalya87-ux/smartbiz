@@ -19,6 +19,7 @@ const { isSupportedBarcode, lookupBarcode } = require('./barcodeCatalog');
 const { getMysqlSslOptions } = require('./mysqlSsl');
 const { ensureTenantSchema } = require('./tenantSchema');
 const { addDefaultCategories } = require('./shopCategories');
+const { createEmailSender, hasEmailDelivery } = require('./emailDelivery');
 const {
   LANGUAGE_CODES: VOICE_LANGUAGES,
   extractVoiceInventory,
@@ -27,10 +28,9 @@ const {
   validateConfirmationItems,
 } = require('./voiceInventory');
 const {
-  PASSWORD_RESET_CODE_TTL_MS,
-  PASSWORD_RESET_MAX_ATTEMPTS,
-  createPasswordResetCode,
-  passwordResetCodeMatches,
+  PASSWORD_RESET_TOKEN_TTL_MS,
+  createPasswordResetToken,
+  hashPasswordResetToken,
 } = require('./passwordReset');
 
 // ---------- Database ----------
@@ -43,6 +43,8 @@ const smtpPort = Number(process.env.SMTP_PORT || 587);
 const smtpUser = process.env.SMTP_USER;
 const smtpPass = process.env.SMTP_PASS;
 const smtpFrom = process.env.SMTP_FROM || smtpUser;
+const resendApiKey = process.env.RESEND_API_KEY;
+const emailFrom = resendApiKey ? process.env.EMAIL_FROM : smtpFrom;
 const mailTransport = smtpHost && smtpPort && smtpUser && smtpPass && smtpFrom
   ? nodemailer.createTransport({
     host: smtpHost,
@@ -51,6 +53,8 @@ const mailTransport = smtpHost && smtpPort && smtpUser && smtpPass && smtpFrom
     auth: { user: smtpUser, pass: smtpPass },
   })
   : null;
+const mailDeliveryConfigured = hasEmailDelivery({ resendApiKey, from: emailFrom, mailTransport });
+const sendEmail = createEmailSender({ resendApiKey, from: emailFrom, mailTransport });
 let db = null;
 let mysqlPool = null;
 
@@ -324,15 +328,6 @@ const passwordResetVerifyIpLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: 'Too many password reset attempts. Please try again later.' },
 });
-const passwordResetVerifyEmailLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 10,
-  keyGenerator: (req) => `email:${createHash('sha256').update(String(req.body.email || '').trim().toLowerCase()).digest('hex')}`,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: 'Too many password reset attempts for this email. Please try again later.' },
-});
-
 // ---------- App ----------
 const app = express();
 app.set('trust proxy', 1);
@@ -408,7 +403,7 @@ app.post(
   body('email').trim().toLowerCase().isEmail().isLength({ max: 150 }).withMessage('Please enter a valid email address.'),
   validate,
   async (req, res, next) => {
-    if (!mailTransport || !passwordResetSecret) {
+    if (!mailDeliveryConfigured || !passwordResetSecret) {
       return res.status(503).json({
         message: 'Password reset email is not configured. Please contact the administrator.',
       });
@@ -422,19 +417,20 @@ app.post(
       );
       if (!users[0]) {
         return res.status(202).json({
-          message: 'If an active account uses that email, a password reset code will be sent.',
+          message: 'If an active account uses that email, a reset link may arrive shortly. Check your inbox and spam folder.',
         });
       }
 
       const userId = users[0].id;
-      const { code, hash } = createPasswordResetCode(passwordResetSecret);
-      const expiresAt = Date.now() + PASSWORD_RESET_CODE_TTL_MS;
+      const { token, hash } = createPasswordResetToken(passwordResetSecret);
+      const expiresAt = Date.now() + PASSWORD_RESET_TOKEN_TTL_MS;
       const conn = await pool.getConnection();
       try {
         await conn.beginImmediateTransaction();
+        await conn.query('DELETE FROM password_reset_tokens WHERE user_id = ?', [userId]);
         await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [userId]);
         await conn.query(
-          'INSERT INTO password_reset_codes (user_id, otp_hash, expires_at) VALUES (?,?,?)',
+          'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?,?,?)',
           [userId, hash, expiresAt]
         );
         await conn.commit();
@@ -445,25 +441,35 @@ app.post(
         await conn.release();
       }
 
+      const clientUrl = process.env.CLIENT_URL
+        || process.env.CLIENT_ORIGIN?.split(',')[0].trim()
+        || (process.env.NODE_ENV === 'production'
+          ? 'https://smartbiz-lake.vercel.app'
+          : 'http://localhost:5173');
+      const resetUrl = new URL('/reset-password', clientUrl);
+      resetUrl.hash = new URLSearchParams({ token }).toString();
+
       try {
-        await mailTransport.sendMail({
-          from: smtpFrom,
+        await sendEmail({
           to: email,
-          subject: 'Your SmartBiz password reset code',
-          text: `Your SmartBiz password reset code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
-          html: `<p>Your SmartBiz password reset code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:5px">${code}</p><p>It expires in 10 minutes. If you did not request this, you can ignore this email.</p>`,
+          subject: 'Reset your SmartBiz password',
+          text: `Use this link to reset your SmartBiz password. It expires in 10 minutes and can only be used once: ${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
+          html: `<p>Use the link below to reset your SmartBiz password. It expires in 10 minutes and can only be used once.</p><p><a href="${resetUrl}">Reset your password</a></p><p>If you did not request this, you can ignore this email.</p>`,
         });
       } catch (err) {
         console.error('Password reset email delivery failed:', err.message);
         try {
-          await pool.query('DELETE FROM password_reset_codes WHERE user_id = ? AND otp_hash = ?', [userId, hash]);
+          await pool.query('DELETE FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?', [userId, hash]);
         } catch (cleanupError) {
-          console.error('Failed to remove undelivered password reset code:', cleanupError.message);
+          console.error('Failed to remove undelivered password reset token:', cleanupError.message);
         }
+        return res.status(202).json({
+          message: 'If an active account uses that email, a reset link may arrive shortly. Check your inbox and spam folder.',
+        });
       }
 
       return res.status(202).json({
-        message: 'If an active account uses that email, a password reset code will be sent.',
+        message: 'If an active account uses that email, a reset link may arrive shortly. Check your inbox and spam folder.',
       });
     } catch (err) {
       return next(err);
@@ -474,9 +480,7 @@ app.post(
 app.post(
   '/api/auth/reset-password',
   passwordResetVerifyIpLimiter,
-  passwordResetVerifyEmailLimiter,
-  body('email').trim().toLowerCase().isEmail().isLength({ max: 150 }).withMessage('Please enter a valid email address.'),
-  body('code').trim().matches(/^\d{6}$/).withMessage('Enter the six-digit code from your email.'),
+  body('token').isString().matches(/^[A-Za-z0-9_-]{43}$/).withMessage('Open the reset link from your email.'),
   body('password')
     .isStrongPassword({ minLength: 8, minLowercase: 1, minUppercase: 1, minNumbers: 1, minSymbols: 1 })
     .withMessage('Password must be 8+ characters with uppercase, lowercase, number and symbol.'),
@@ -491,48 +495,36 @@ app.post(
     let conn;
     let inTransaction = false;
     try {
-      const email = req.body.email.trim().toLowerCase();
+      const tokenHash = hashPasswordResetToken(req.body.token, passwordResetSecret);
       conn = await pool.getConnection();
       await conn.beginImmediateTransaction();
       inTransaction = true;
       const [rows] = await conn.query(
-        `SELECT c.user_id, c.otp_hash, c.expires_at, c.attempts, u.is_active
-         FROM password_reset_codes c JOIN users u ON u.id = c.user_id
-         WHERE u.email = ?${useMysql ? ' FOR UPDATE' : ''}`,
-        [email]
+        `SELECT t.user_id, t.expires_at, u.is_active
+         FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = ?${useMysql ? ' FOR UPDATE' : ''}`,
+        [tokenHash]
       );
       const reset = rows[0];
-      let resetUserId = null;
-      let validCode = Boolean(reset && reset.is_active);
-
-      if (!validCode) {
-        if (reset) await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [reset.user_id]);
-      } else if (Number(reset.expires_at) <= Date.now() || Number(reset.attempts) >= PASSWORD_RESET_MAX_ATTEMPTS) {
-        await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [reset.user_id]);
-        validCode = false;
-      } else if (!passwordResetCodeMatches(req.body.code, reset.otp_hash, passwordResetSecret)) {
-        const attempts = Number(reset.attempts) + 1;
-        if (attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
-          await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [reset.user_id]);
-        } else {
-          await conn.query('UPDATE password_reset_codes SET attempts = ? WHERE user_id = ?', [attempts, reset.user_id]);
+      if (!reset || !reset.is_active || Number(reset.expires_at) <= Date.now()) {
+        if (reset) {
+          await conn.query('DELETE FROM password_reset_tokens WHERE user_id = ?', [reset.user_id]);
         }
-        validCode = false;
-      } else {
-        resetUserId = reset.user_id;
-        const passwordHash = await bcrypt.hash(req.body.password, 10);
-        await conn.query(
-          'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND is_active = 1',
-          [passwordHash, resetUserId]
-        );
-        await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [resetUserId]);
+        await conn.commit();
+        inTransaction = false;
+        return res.status(400).json({ message: 'This reset link is invalid or expired. Request a new reset link.' });
       }
 
+      const resetUserId = reset.user_id;
+      const passwordHash = await bcrypt.hash(req.body.password, 10);
+      await conn.query(
+        'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND is_active = 1',
+        [passwordHash, resetUserId]
+      );
+      await conn.query('DELETE FROM password_reset_tokens WHERE user_id = ?', [resetUserId]);
+      await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [resetUserId]);
       await conn.commit();
       inTransaction = false;
-      if (!validCode) {
-        return res.status(400).json({ message: 'The reset code is invalid or expired. Request a new code and try again.' });
-      }
 
       const [[membership]] = await pool.query(
         "SELECT shop_id FROM shop_members WHERE user_id = ? AND status = 'ACTIVE' ORDER BY created_at, id LIMIT 1",
@@ -646,7 +638,7 @@ app.post(
   body('role').isIn(['MANAGER', 'CASHIER', 'STAFF']).withMessage('Choose Manager, Cashier, or Staff.'),
   validate,
   async (req, res, next) => {
-    if (!mailTransport) {
+    if (!mailDeliveryConfigured) {
       return res.status(503).json({ message: 'Employee invitations require email delivery to be configured.' });
     }
 
@@ -676,15 +668,14 @@ app.post(
       await conn.commit();
       inTransaction = false;
 
-      const clientOrigin = process.env.CLIENT_ORIGIN || (
-        process.env.NODE_ENV === 'production'
+      const clientUrl = process.env.CLIENT_URL
+        || process.env.CLIENT_ORIGIN?.split(',')[0].trim()
+        || (process.env.NODE_ENV === 'production'
           ? 'https://smartbiz-lake.vercel.app'
-          : 'http://localhost:5173'
-      );
-      const invitationUrl = new URL('/accept-invitation', clientOrigin).toString() + `?token=${encodeURIComponent(token)}`;
+          : 'http://localhost:5173');
+      const invitationUrl = new URL('/accept-invitation', clientUrl).toString() + `?token=${encodeURIComponent(token)}`;
       try {
-        await mailTransport.sendMail({
-          from: smtpFrom,
+        await sendEmail({
           to: email,
           subject: `Invitation to join ${req.user.shop_name} on SmartBiz`,
           text: `You have been invited to join ${req.user.shop_name} as ${req.body.role}. Accept this invitation within 7 days: ${invitationUrl}`,
@@ -854,6 +845,7 @@ app.post(
         'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         [passwordHash, req.user.id]
       );
+      await conn.query('DELETE FROM password_reset_tokens WHERE user_id = ?', [req.user.id]);
       await conn.query('DELETE FROM password_reset_codes WHERE user_id = ?', [req.user.id]);
       await conn.commit();
       inTransaction = false;

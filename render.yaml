@@ -15,6 +15,8 @@ services:
         value: "22.12.0"
       - key: CLIENT_ORIGIN
         value: https://smartbiz-lake.vercel.app,https://smartbiz-management-system.netlify.app
+      - key: CLIENT_URL
+        value: https://smartbiz-lake.vercel.app
       - key: MYSQL_URL
         sync: false
       - key: MYSQL_SSL_CA
@@ -24,6 +26,10 @@ services:
       - key: JWT_EXPIRES_IN
         value: 8h
       - key: PASSWORD_RESET_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
         sync: false
       - key: SMTP_HOST
         sync: false

@@ -1,33 +1,22 @@
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
 const {
-  PASSWORD_RESET_CODE_TTL_MS,
-  PASSWORD_RESET_MAX_ATTEMPTS,
-  createPasswordResetCode,
-  hashPasswordResetCode,
-  passwordResetCodeMatches,
+  PASSWORD_RESET_TOKEN_TTL_MS,
+  createPasswordResetToken,
+  hashPasswordResetToken,
 } = require('./passwordReset');
 
-describe('password reset codes', () => {
-  it('creates six-digit codes with keyed hashes', () => {
+describe('password reset tokens', () => {
+  it('creates high-entropy URL-safe tokens and keyed hashes', () => {
     const secret = 'test-secret';
-    const reset = createPasswordResetCode(secret);
-    assert.match(reset.code, /^\d{6}$/);
+    const reset = createPasswordResetToken(secret);
+    assert.match(reset.token, /^[A-Za-z0-9_-]{43}$/);
     assert.match(reset.hash, /^[a-f0-9]{64}$/);
-    assert.equal(reset.hash, hashPasswordResetCode(reset.code, secret));
-    assert.notEqual(reset.hash, hashPasswordResetCode(reset.code, 'different-secret'));
+    assert.equal(reset.hash, hashPasswordResetToken(reset.token, secret));
+    assert.notEqual(reset.hash, hashPasswordResetToken(reset.token, 'different-secret'));
   });
 
-  it('matches only the exact code and secret', () => {
-    const secret = 'test-secret';
-    const reset = createPasswordResetCode(secret);
-    assert.equal(passwordResetCodeMatches(reset.code, reset.hash, secret), true);
-    assert.equal(passwordResetCodeMatches('000000', reset.hash, secret), reset.code === '000000');
-    assert.equal(passwordResetCodeMatches(reset.code, reset.hash, 'different-secret'), false);
-  });
-
-  it('uses a short expiry and caps verification attempts', () => {
-    assert.equal(PASSWORD_RESET_CODE_TTL_MS, 10 * 60 * 1000);
-    assert.equal(PASSWORD_RESET_MAX_ATTEMPTS, 5);
+  it('uses a short expiration window', () => {
+    assert.equal(PASSWORD_RESET_TOKEN_TTL_MS, 10 * 60 * 1000);
   });
 });

@@ -1,30 +1,21 @@
-const { createHmac, randomInt, timingSafeEqual } = require('node:crypto');
+const { createHmac, randomBytes } = require('node:crypto');
 
-const PASSWORD_RESET_CODE_TTL_MS = 10 * 60 * 1000;
-const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
 
-function createPasswordResetCode(secret) {
-  const code = String(randomInt(0, 1000000)).padStart(6, '0');
+function hashPasswordResetToken(token, secret) {
+  return createHmac('sha256', secret).update(token).digest('hex');
+}
+
+function createPasswordResetToken(secret) {
+  const token = randomBytes(32).toString('base64url');
   return {
-    code,
-    hash: createHmac('sha256', secret).update(code).digest('hex'),
+    token,
+    hash: hashPasswordResetToken(token, secret),
   };
 }
 
-function hashPasswordResetCode(code, secret) {
-  return createHmac('sha256', secret).update(code).digest('hex');
-}
-
-function passwordResetCodeMatches(code, expectedHash, secret) {
-  const actual = Buffer.from(hashPasswordResetCode(code, secret), 'hex');
-  const expected = Buffer.from(expectedHash, 'hex');
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
 module.exports = {
-  PASSWORD_RESET_CODE_TTL_MS,
-  PASSWORD_RESET_MAX_ATTEMPTS,
-  createPasswordResetCode,
-  hashPasswordResetCode,
-  passwordResetCodeMatches,
+  PASSWORD_RESET_TOKEN_TTL_MS,
+  createPasswordResetToken,
+  hashPasswordResetToken,
 };

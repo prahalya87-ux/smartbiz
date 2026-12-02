@@ -109,14 +109,22 @@ is required for SmartBiz's local assistant. Configure `VOICE_AI_API_KEY` and,
 optionally, `VOICE_AI_API_URL` and `VOICE_AI_MODEL` only if you want to use
 voice stock extraction.
 
-Password recovery emails require `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
-`SMTP_PASS`, and `SMTP_FROM` in the server environment. Use `SMTP_SECURE=true`
-for implicit TLS (usually port 465); port 587 uses STARTTLS by default. Keep
-these settings private and configure them in both `server/.env` and the
-production API environment. Reset codes expire after 10 minutes and can only be
-used once. Employee invitations use the same SMTP settings and expire after
-seven days. Signed-in users can change their password from the account menu
-without email; a forgotten password still requires a working email setup.
+Password recovery and employee invitation emails can use Resend or SMTP.
+Resend is recommended for the Render Free plan, which blocks outbound SMTP:
+set `RESEND_API_KEY` and a verified sender address in `EMAIL_FROM` in the server
+environment. Keep the API key private; configure it in `server/.env` locally
+and in the production API environment, never in the client. If Resend is not
+configured, the server can use SMTP with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+`SMTP_PASS`, and `SMTP_FROM`; set `SMTP_SECURE=true` for implicit TLS (usually
+port 465), while port 587 uses STARTTLS by default. SMTP requires a host and
+plan that permit outbound SMTP.
+
+Forgot-password requests send a one-time reset link. Configure
+`PASSWORD_RESET_SECRET` in the server environment as well as a working email
+provider. Links expire after 10 minutes and can only be used once. Employee
+invitations use the same email provider and expire after seven days. Signed-in
+users can change their password from the account menu without email; a
+forgotten password still requires a working email setup.
 
 Start both app processes from the project root with `npm run dev`. To run them
 separately in different terminals, use `npm --prefix server run dev` and

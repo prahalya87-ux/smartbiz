@@ -40,31 +40,11 @@ const getErrorMessage = (err) => {
   return err.response?.data?.message || 'Unable to reach the server. Please try again.';
 };
 
-const isValidGtin = (value) => {
-  const digits = String(value || '');
-  if (!/^(?:\d{8}|\d{12,14})$/.test(digits)) return false;
-  const sum = Array.from(digits.slice(0, -1)).reverse().reduce((total, digit, index) =>
-    total + Number(digit) * (index % 2 === 0 ? 3 : 1), 0);
-  return (10 - (sum % 10)) % 10 === Number(digits.slice(-1));
-};
-
 const normalizeCameraBarcode = (value, format) => {
-  const digits = String(value || '');
-  if (format === 'UPC_E' && /^\d{8}$/.test(digits)) {
-    const [numberSystem, ...rest] = digits;
-    const data = rest.slice(0, 6);
-    const checkDigit = rest[6];
-    const expandedBody = data[5] <= '2'
-      ? `${numberSystem}${data.slice(0, 2)}${data[5]}0000${data.slice(2, 5)}`
-      : data[5] === '3'
-        ? `${numberSystem}${data.slice(0, 3)}00000${data.slice(3, 5)}`
-        : data[5] === '4'
-          ? `${numberSystem}${data.slice(0, 4)}00000${data[4]}`
-          : `${numberSystem}${data.slice(0, 5)}0000${data[5]}`;
-    const expanded = `${expandedBody}${checkDigit}`;
-    return isValidGtin(expanded) ? expanded : null;
-  }
-  return isValidGtin(digits) ? digits : null;
+  const code = String(value || '').trim();
+  if (!code || code.length > 50) return null;
+  if (format === 'UPC_E' && /^\d{8}$/.test(code)) return code;
+  return code;
 };
 
 // ---------- Auth context ----------
@@ -759,6 +739,7 @@ const NAV = [
 
 const AI_SUGGESTIONS = [
   'Which products are low in stock?',
+  'How do I scan or enter a product barcode?',
   "Show this month's sales.",
   'Which products are selling the most?',
   'Which products are expiring soon?',
@@ -2027,7 +2008,7 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
     setExpiryDate('');
     setNewCategoryName('');
     try {
-      const { data } = await api.get(`/products/scan/${encodeURIComponent(code)}`);
+      const { data } = await api.post('/products/scan', { barcode: code });
       if (data.product) {
         setScanned({ type: 'existing', product: data.product });
       } else {
@@ -2088,6 +2069,12 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
             BarcodeFormat.UPC_A,
             BarcodeFormat.UPC_E,
             BarcodeFormat.ITF,
+            BarcodeFormat.CODE_39,
+            BarcodeFormat.CODE_93,
+            BarcodeFormat.CODE_128,
+            BarcodeFormat.CODABAR,
+            BarcodeFormat.QR_CODE,
+            BarcodeFormat.DATA_MATRIX,
           ]],
           [DecodeHintType.TRY_HARDER, true],
         ]);

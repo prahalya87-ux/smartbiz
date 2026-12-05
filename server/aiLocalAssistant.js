@@ -53,6 +53,10 @@ const WEBSITE_KNOWLEDGE = [
     answer: 'This SmartBiz Assistant runs locally in the Express backend using JavaScript rules and approved database queries. It does not call an external AI provider or require an AI API key. It can answer supported questions, but it is not a trained language model and may ask you to rephrase unsupported questions.',
   },
   {
+    match: /\b(barcode|bar code|scan (?:a |the )?(?:product )?(?:barcode|stock)|receive stock)\b/i,
+    answer: 'To receive stock, open Inventory and choose “Scan & receive stock”. Use “Scan with camera” (camera access requires HTTPS or localhost and browser permission), connect a handheld scanner and press Enter after the scan, or type the barcode and choose “Find product”. If the barcode is new or not in the catalog, an Admin or Manager can enter the product name, SKU, category, prices, and quantity manually. Check the details before saving.',
+  },
+  {
     match: /\b(voice stock|voice assistant|voice inventory|speak to (the )?(assistant|smartbiz)|talk to (the )?(assistant|smartbiz))\b/i,
     answer: 'On the Inventory page, choose Voice stock to dictate a stock update. SmartBiz shows the recognized text and extracted fields for review; correct anything uncertain, then confirm to save. Cancel leaves inventory unchanged. Browser speech recognition and speech playback depend on your browser and microphone permissions.',
   },
@@ -417,7 +421,7 @@ async function answerLocalQuestion({ messages, role, businessData }) {
   }
 
   if (INTENT_REGISTRY.help.test(normalized)) {
-    return 'I can look up current, low, or out-of-stock products; products expiring soon or already expired; sales and gross profit for supported periods; product rankings; purchases; balances; payments; returns; and SmartBiz features. Try “What is my stock left?”, “Show gross profit this month”, “Which products are about to expire?”, or “Compare this month with last month”. Available answers depend on your account role.';
+    return 'I can help with barcode-based stock receiving; current, low, or out-of-stock products; products expiring soon or already expired; sales and gross profit for supported periods; product rankings; purchases; balances; payments; returns; and SmartBiz features. Try “How do I scan or enter a product barcode?”, “What is my stock left?”, “Show gross profit this month”, or “Compare this month with last month”. Available answers depend on your account role.';
   }
 
   const intent = classifyQuestion(rawQuestion, messages);

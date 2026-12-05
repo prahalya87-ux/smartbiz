@@ -1,12 +1,14 @@
 const assert = require('node:assert/strict');
 const { describe, it } = require('node:test');
-const { isSupportedBarcode, lookupBarcode } = require('./barcodeCatalog');
+const { expandUpcE, isSupportedBarcode, lookupBarcode } = require('./barcodeCatalog');
 
 describe('barcode catalog lookup', () => {
   it('accepts standard numeric GTIN lengths', () => {
     for (const barcode of ['12345670', '123456789012', '1234567890128', '12345678901231']) {
       assert.equal(isSupportedBarcode(barcode), true);
     }
+    assert.equal(expandUpcE('04252614'), '042100005264');
+    assert.equal(isSupportedBarcode('04252614'), true);
     for (const barcode of ['', 'ABC12345', '1234567', '1234567890', '123456789012345', '1234567890123']) {
       assert.equal(isSupportedBarcode(barcode), false);
     }
@@ -53,6 +55,16 @@ describe('barcode catalog lookup', () => {
       json: async () => ({ status: 0 }),
     }));
     assert.equal(missing, null);
+  });
+
+  it('looks up UPC-E codes in the catalog using their UPC-A equivalent', async () => {
+    const requestUrls = [];
+    await lookupBarcode('04252614', async (url) => {
+      requestUrls.push(url);
+      return { ok: true, json: async () => ({ status: 0 }) };
+    });
+    assert.match(requestUrls[0].pathname, /04252614\.json$/);
+    assert.match(requestUrls[1].pathname, /042100005264\.json$/);
   });
 
   it('reports an unavailable catalog instead of returning invented data', async () => {

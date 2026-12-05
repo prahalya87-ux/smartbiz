@@ -23,6 +23,8 @@ describe('local SmartBiz assistant', () => {
     assert.match(await ask('How does SmartBiz detect low stock?'), /compares each active product/i);
     assert.match(await ask('How does SmartBiz track expiry dates?'), /stores product expiry dates/i);
     assert.match(await ask('How does voice stock work?'), /correct anything uncertain, then confirm to save/i);
+    assert.match(await ask('How do I scan or enter a product barcode?'), /handheld scanner and press Enter/i);
+    assert.match(await ask('How does SmartBiz receive stock from a barcode?'), /type the barcode and choose “Find product”/i);
     assert.match(await ask('What can you do?'), /Show gross profit this month/i);
     assert.match(await ask('Explain the dashboard.'), /Figures come from sales recorded for your shop/i);
     assert.match(await ask('What is the weather?'), /Which products are expiring/i);

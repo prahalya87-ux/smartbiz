@@ -1973,6 +1973,7 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
   const videoRef = useRef(null);
   const cameraControlsRef = useRef(null);
   const cameraScanHandledRef = useRef(false);
+  const scanRequestRef = useRef(0);
   const [barcode, setBarcode] = useState('');
   const [scanned, setScanned] = useState(null);
   const [quantity, setQuantity] = useState('1');
@@ -2001,6 +2002,8 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
   const lookupBarcode = useCallback(async (value) => {
     const code = value.trim();
     if (!code) return;
+    const requestId = scanRequestRef.current + 1;
+    scanRequestRef.current = requestId;
     setLookingUp(true);
     setScanError('');
     setScanned(null);
@@ -2012,24 +2015,50 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
       if (data.product) {
         setScanned({ type: 'existing', product: data.product });
       } else {
-        const catalog = data.catalog;
-        const knownCategories = categoriesRef.current || [];
-        const match = knownCategories.find((category) => catalog?.categories?.some(
-          (suggestion) => suggestion.toLowerCase() === category.name.toLowerCase()
-        ));
-        setScanned({ type: 'new', catalog });
+        const catalogLookup = data.catalogLookup === true;
+        setScanned({ type: 'new', catalog: null, catalogLoading: catalogLookup });
         setProductForm({
-          name: catalog?.name || '',
+          name: '',
           sku: `BC-${code}`,
-          category_id: match ? String(match.id) : '',
-          brand: catalog?.brand || '',
+          category_id: '',
+          brand: '',
           purchase_price: '',
           selling_price: '',
           tax_percentage: '0',
           min_stock_level: '5',
           reorder_quantity: '10',
         });
-        if (!catalog) setScanError('No product details were found in the barcode catalog. Enter the product details below.');
+        if (catalogLookup) {
+          api.post('/products/barcode-catalog', { barcode: code }).then(({ data: catalogData }) => {
+            if (scanRequestRef.current !== requestId) return;
+            const catalog = catalogData.catalog;
+            const knownCategories = categoriesRef.current || [];
+            const match = knownCategories.find((category) => catalog?.categories?.some(
+              (suggestion) => suggestion.toLowerCase() === category.name.toLowerCase()
+            ));
+            setScanned((current) => current?.type === 'new'
+              ? { ...current, catalog, catalogLoading: false }
+              : current);
+            if (catalog) {
+              setProductForm((current) => current ? {
+                ...current,
+                name: current.name || catalog.name,
+                category_id: current.category_id || (match ? String(match.id) : ''),
+                brand: current.brand || catalog.brand,
+              } : current);
+              setScanError('');
+            } else {
+              setScanError(catalogData.catalogError
+                || 'No product details were found in the barcode catalog. Enter the product details below.');
+            }
+          }).catch((err) => {
+            if (scanRequestRef.current !== requestId) return;
+            setScanned((current) => current?.type === 'new'
+              ? { ...current, catalogLoading: false }
+              : current);
+            setScanError(`${getErrorMessage(err)} You can still enter the product details manually.`);
+          });
+        }
       }
     } catch (err) {
       setScanned({ type: 'new', catalog: null });
@@ -2076,11 +2105,10 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
             BarcodeFormat.QR_CODE,
             BarcodeFormat.DATA_MATRIX,
           ]],
-          [DecodeHintType.TRY_HARDER, true],
         ]);
         const reader = new BrowserMultiFormatReader(hints, {
           delayBetweenScanSuccess: 250,
-          delayBetweenScanAttempts: 100,
+          delayBetweenScanAttempts: 60,
         });
         const video = videoRef.current;
         if (!video) throw new Error('CAMERA_PREVIEW_UNAVAILABLE');
@@ -2310,9 +2338,11 @@ function ReceiveStockModal({ onClose, onDone, canCreateProduct }) {
         canCreateProduct ? (
           <form onSubmit={receive}>
             <div className="alert alert-warning py-2">
-              New barcode. {scanned.catalog
-                ? 'Name and category suggestions came from Open Food Facts; verify them before saving.'
-                : 'No catalog entry was available, so enter the product details.'}
+              New barcode. {scanned.catalogLoading
+                ? 'Enter product details now; optional catalog suggestions are loading.'
+                : scanned.catalog
+                  ? 'Name and category suggestions came from Open Food Facts; verify them before saving.'
+                  : 'No catalog entry was available, so enter the product details.'}
             </div>
             <div className="row g-3">
               <div className="col-md-6">

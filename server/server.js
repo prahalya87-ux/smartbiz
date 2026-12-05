@@ -1106,13 +1106,21 @@ const scanProductBarcode = async (shopId, value) => {
 
   const [rows] = await pool.query(`${PRODUCT_SELECT} WHERE p.shop_id = ? AND p.barcode = ? LIMIT 1`, [shopId, barcode]);
   if (rows[0]) return { product: rows[0], catalog: null };
-  if (!isSupportedBarcode(barcode)) return { product: null, catalog: null };
+  return { product: null, catalog: null, catalogLookup: isSupportedBarcode(barcode) };
+};
 
+const lookupProductBarcodeCatalog = async (value) => {
+  const barcode = String(value || '').trim();
+  if (!barcode || barcode.length > 50) throw httpError(400, 'Enter a valid product barcode.');
+  if (!isSupportedBarcode(barcode)) return { catalog: null };
   try {
-    return { product: null, catalog: await lookupBarcode(barcode) };
+    return { catalog: await lookupBarcode(barcode) };
   } catch (err) {
-    if (err.status === 502) throw err;
-    throw httpError(502, 'The barcode catalog could not be reached. You can still add the product manually.');
+    console.warn('Optional barcode catalog lookup failed:', err.message);
+    return {
+      catalog: null,
+      catalogError: 'Online product suggestions are unavailable right now. Enter the product details below to continue.',
+    };
   }
 };
 
@@ -1120,6 +1128,12 @@ app.post('/api/products/scan', authenticate,
   [body('barcode').trim().notEmpty().isLength({ max: 50 }).withMessage('Enter a valid product barcode.')],
   validate,
   wrap(async (req, res) => res.json(await scanProductBarcode(req.user.shop_id, req.body.barcode)))
+);
+
+app.post('/api/products/barcode-catalog', authenticate,
+  [body('barcode').trim().notEmpty().isLength({ max: 50 }).withMessage('Enter a valid product barcode.')],
+  validate,
+  wrap(async (req, res) => res.json(await lookupProductBarcodeCatalog(req.body.barcode)))
 );
 
 app.get('/api/products/scan/:barcode', authenticate, wrap(async (req, res) => {

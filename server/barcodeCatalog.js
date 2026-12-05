@@ -40,7 +40,7 @@ async function lookupBarcode(barcode, fetchImpl = fetch) {
     url.searchParams.set('fields', 'code,product_name,product_name_en,brands,categories');
     const response = await fetchImpl(url, {
       headers: { 'User-Agent': 'SmartBiz/1.0 (barcode product lookup)' },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) {
       throw Object.assign(new Error('The barcode catalog is temporarily unavailable.'), { status: 502 });

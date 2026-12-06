@@ -19,7 +19,7 @@ after(() => db.close());
 describe('local SmartBiz assistant', () => {
   it('answers website help from the local knowledge guide', async () => {
     assert.match(await ask('What is SmartBiz?'), /inventory and sales management/i);
-    assert.match(await ask('Does this chatbot use an API key?'), /does not call an external AI provider/i);
+    assert.match(await ask('Does this chatbot use an API key?'), /optional AI provider API key|no API key/i);
     assert.match(await ask('How does SmartBiz detect low stock?'), /compares each active product/i);
     assert.match(await ask('How does SmartBiz track expiry dates?'), /stores product expiry dates/i);
     assert.match(await ask('How does voice stock work?'), /correct anything uncertain, then confirm to save/i);

@@ -107,6 +107,17 @@ describe('voice inventory extraction', () => {
     assert.deepEqual(multiple.items.map((item) => item.product_name), ['biscuits', 'juice']);
   });
 
+  it('extracts purchase and selling prices from natural voice text', async () => {
+    const result = await extractVoiceInventory(
+      'Received 20 packets of biscuits, purchase price ₹18.50 and selling price ₹25',
+      'en-US',
+      { apiKey: '' }
+    );
+    assert.equal(result.items[0].quantity, 20);
+    assert.equal(result.items[0].purchase_price, 18.5);
+    assert.equal(result.items[0].selling_price, 25);
+  });
+
   it('extracts quantities stated with weight, medicine, and package units', async () => {
     const result = await extractVoiceInventory(
       'Received 2 kg rice and 10 strips of paracetamol tablets',

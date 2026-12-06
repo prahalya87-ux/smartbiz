@@ -755,12 +755,61 @@ function SmartBizAssistant({ compact = false, onClose }) {
   const [retryPrompt, setRetryPrompt] = useState('');
   const conversationRef = useRef(null);
   const requestId = useRef(0);
+  const assistantRecognitionRef = useRef(null);
+  const [isListening, setIsListening] = useState(false);
 
   useEffect(() => {
     if (conversationRef.current) {
       conversationRef.current.scrollTop = conversationRef.current.scrollHeight;
     }
   }, [messages, isLoading, error]);
+
+  useEffect(() => () => {
+    assistantRecognitionRef.current?.stop();
+  }, []);
+
+  const toggleAssistantListening = () => {
+    if (isListening) {
+      assistantRecognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setError('Voice input is not available in this browser. You can still type your question.');
+      setErrorRetryable(false);
+      return;
+    }
+    try {
+      const recognition = new Recognition();
+      recognition.lang = localStorage.getItem('smartbiz-voice-language') || 'en-US';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.onresult = (event) => {
+        const words = Array.from(event.results).map((result) => result[0].transcript).join(' ').trim();
+        setInput(words);
+      };
+      recognition.onerror = (event) => {
+        const messagesByCode = {
+          'not-allowed': 'Microphone permission was denied. Allow access or type your question.',
+          'no-speech': 'No speech was detected. Try again or type your question.',
+          network: 'Voice recognition could not reach its browser service. Check your connection.',
+        };
+        setError(messagesByCode[event.error] || 'Voice recognition failed. Try again or type your question.');
+        setErrorRetryable(false);
+        setIsListening(false);
+      };
+      recognition.onend = () => setIsListening(false);
+      assistantRecognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+      setError('');
+    } catch {
+      setError('Unable to start voice input. Check microphone permissions or type your question.');
+      setErrorRetryable(false);
+      setIsListening(false);
+    }
+  };
 
   const startNewConversation = () => {
     requestId.current += 1;
@@ -909,6 +958,10 @@ function SmartBizAssistant({ compact = false, onClose }) {
                 sendMessage(event);
               }
             }} />
+          <button type="button" className={`sb-ai-mic ${isListening ? 'sb-ai-mic-active' : ''}`}
+            onClick={toggleAssistantListening} disabled={isLoading} aria-label={isListening ? 'Stop voice input' : 'Start voice input'} title={isListening ? 'Stop listening' : 'Ask with your voice'}>
+            <i className={`bi ${isListening ? 'bi-stop-fill' : 'bi-mic-fill'}`} aria-hidden="true"></i>
+          </button>
           <button type="submit" className="sb-ai-send" disabled={!input.trim() || isLoading} aria-label="Send message">
             <i className="bi bi-arrow-up" aria-hidden="true"></i>
           </button>
@@ -950,6 +1003,9 @@ function SmartBizAssistant({ compact = false, onClose }) {
         .sb-ai-composer{position:relative;display:flex;align-items:flex-end;gap:8px;padding:12px 13px 28px;border-top:1px solid #eaf0eb;background:#fff}
         .sb-ai-input{flex:1;min-width:0;max-height:100px;resize:none;padding:10px 12px;border:1px solid #dce7de;border-radius:12px;color:#24352a;background:#fbfdfb;font:inherit;font-size:13px;line-height:1.45;outline:none}
         .sb-ai-input:focus{border-color:#62a77a;box-shadow:0 0 0 3px rgba(39,137,78,.12)}
+        .sb-ai-mic{display:grid;place-items:center;flex:none;width:38px;height:38px;border:1px solid #dce7de;border-radius:12px;color:#16824b;background:#fff;font-size:16px;transition:all .18s ease}
+        .sb-ai-mic:hover:not(:disabled){border-color:#62a77a;background:#eff8f2}
+        .sb-ai-mic-active{color:#fff;border-color:#dc3545;background:#dc3545;animation:sb-ai-dot 1s infinite ease-in-out}
         .sb-ai-send{display:grid;place-items:center;flex:none;width:38px;height:38px;border:0;border-radius:12px;color:#fff;background:#16824b;font-size:19px;transition:background .18s ease,transform .18s ease}
         .sb-ai-send:not(:disabled):hover{background:#10663a;transform:translateY(-1px)}
         .sb-ai-send:disabled{cursor:not-allowed;opacity:.45}
@@ -2607,6 +2663,8 @@ function VoiceInventoryAssistant({ onClose, onManual, onSaved }) {
     Number.isInteger(Number(item.product_id)) && Number(item.product_id) > 0
     && Number.isInteger(Number(item.quantity)) && Number(item.quantity) > 0 && Number(item.quantity) <= 1000000
     && (!item.expiry_date || /^\d{4}-\d{2}-\d{2}$/.test(item.expiry_date))
+    && (item.purchase_price === null || item.purchase_price === undefined || (Number(item.purchase_price) >= 0 && Number(item.purchase_price) <= 10000000))
+    && (item.selling_price === null || item.selling_price === undefined || (Number(item.selling_price) >= 0 && Number(item.selling_price) <= 10000000))
   ) && duplicateIndices.size === 0;
 
   const readBack = () => {
@@ -2638,6 +2696,8 @@ function VoiceInventoryAssistant({ onClose, onManual, onSaved }) {
           product_id: Number(item.product_id),
           quantity: Number(item.quantity),
           expiry_date: item.expiry_date || null,
+          purchase_price: item.purchase_price === '' || item.purchase_price == null ? null : Number(item.purchase_price),
+          selling_price: item.selling_price === '' || item.selling_price == null ? null : Number(item.selling_price),
         })),
       });
       onSaved();
@@ -2650,15 +2710,29 @@ function VoiceInventoryAssistant({ onClose, onManual, onSaved }) {
 
   return (
     <Modal title="Voice stock assistant" onClose={onClose} size="lg">
-      <div className="mb-3">
-        <label htmlFor="voice-language" className="form-label">Preferred language</label>
-        <select id="voice-language" className="form-select" value={language} onChange={changeLanguage}>
-          {VOICE_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-        </select>
+      <style>{`
+        .voice-assistant-hero{display:flex;align-items:center;gap:12px;padding:14px;border:1px solid #dfeadf;border-radius:14px;background:linear-gradient(135deg,#f4faf6,#fff)}
+        .voice-assistant-icon{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:50%;color:#fff;background:#16824b;box-shadow:0 8px 18px rgba(22,130,75,.2)}
+        .voice-assistant-transcript{border-radius:12px!important;background:#fbfdfb;border-color:#dce7df!important}
+        .voice-assistant-recording{animation:voice-pulse 1.2s infinite}
+        @keyframes voice-pulse{0%,100%{box-shadow:0 0 0 0 rgba(220,53,69,.25)}50%{box-shadow:0 0 0 8px rgba(220,53,69,0)}}
+      `}</style>
+      <div className="voice-assistant-hero mb-3">
+        <span className="voice-assistant-icon"><i className={`bi ${recording ? 'bi-mic-fill voice-assistant-recording' : 'bi-mic'}`} aria-hidden="true"></i></span>
+        <div className="flex-grow-1">
+          <div className="fw-semibold">{recording ? 'Listening… speak naturally' : 'Speak in any natural order'}</div>
+          <div className="small text-secondary">Product, received quantity, expiry, purchase price, and selling price are detected automatically.</div>
+        </div>
+        <div style={{ minWidth: 150 }}>
+          <label htmlFor="voice-language" className="visually-hidden">Preferred language</label>
+          <select id="voice-language" className="form-select form-select-sm" value={language} onChange={changeLanguage}>
+            {VOICE_LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>
+        </div>
       </div>
       <form onSubmit={extract}>
-        <label htmlFor="voice-transcript" className="form-label">Recognized speech preview — edit before extraction</label>
-        <textarea id="voice-transcript" className="form-control mb-2" rows="3" maxLength="5000"
+        <label htmlFor="voice-transcript" className="form-label fw-semibold">Recognized speech — edit if needed</label>
+        <textarea id="voice-transcript" className="form-control voice-assistant-transcript mb-2" rows="3" maxLength="5000"
           value={transcript} onChange={(event) => setTranscript(event.target.value)}
           placeholder="For example: Received 20 packets of biscuits, 2 kg rice, and 10 strips of paracetamol." />
         <div className="d-flex flex-wrap gap-2">
@@ -2749,10 +2823,28 @@ function VoiceInventoryAssistant({ onClose, onManual, onSaved }) {
                       <input id={`voice-expiry-${index}`} type="date" className="form-control" value={item.expiry_date || ''}
                         onChange={(event) => updateItem(index, 'expiry_date', event.target.value || null)} />
                     </div>
-                    <div className="col-md-4">
+                    <div className="col-md-2">
                       <label className="form-label" htmlFor={`voice-brand-${index}`}>Brand heard</label>
                       <input id={`voice-brand-${index}`} className="form-control" value={item.brand || ''}
                         maxLength="100" onChange={(event) => updateItem(index, 'brand', event.target.value)} />
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label" htmlFor={`voice-purchase-${index}`}>Purchase price</label>
+                      <div className="input-group">
+                        <span className="input-group-text">₹</span>
+                        <input id={`voice-purchase-${index}`} type="number" min="0" max="10000000" step="0.01" className="form-control"
+                          value={item.purchase_price ?? ''} placeholder="Optional"
+                          onChange={(event) => updateItem(index, 'purchase_price', event.target.value === '' ? null : Number(event.target.value))} />
+                      </div>
+                    </div>
+                    <div className="col-md-3">
+                      <label className="form-label" htmlFor={`voice-selling-${index}`}>Selling price</label>
+                      <div className="input-group">
+                        <span className="input-group-text">₹</span>
+                        <input id={`voice-selling-${index}`} type="number" min="0" max="10000000" step="0.01" className="form-control"
+                          value={item.selling_price ?? ''} placeholder="Optional"
+                          onChange={(event) => updateItem(index, 'selling_price', event.target.value === '' ? null : Number(event.target.value))} />
+                      </div>
                     </div>
                   </div>
                   {(warnings.length > 0 || !item.expiry_date || duplicated) && (

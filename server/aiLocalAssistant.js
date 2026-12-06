@@ -50,7 +50,7 @@ const WEBSITE_KNOWLEDGE = [
   },
   {
     match: /\b(how does (the |this )?(smartbiz )?(ai|assistant|chatbot) work|does (the |this )?(smartbiz )?(ai|assistant|chatbot) use|external ai|ai api key|offline assistant)\b/i,
-    answer: 'This SmartBiz Assistant runs locally in the Express backend using JavaScript rules and approved database queries. It does not call an external AI provider or require an AI API key. It can answer supported questions, but it is not a trained language model and may ask you to rephrase unsupported questions.',
+    answer: 'This SmartBiz Assistant first uses safe local JavaScript rules and approved database queries, so many questions work without an API key. An optional AI provider API key can be configured for general questions outside those verified local queries. Live shop records are never guessed; unsupported database claims are declined.',
   },
   {
     match: /\b(barcode|bar code|scan (?:a |the )?(?:product )?(?:barcode|stock)|receive stock)\b/i,

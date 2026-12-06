@@ -14,7 +14,7 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const { createAiBusinessData } = require('./aiBusinessData');
-const { answerLocalQuestion } = require('./aiLocalAssistant');
+const { answerLocalQuestion, UNKNOWN_ANSWER } = require('./aiLocalAssistant');
 const { isSupportedBarcode, lookupBarcode } = require('./barcodeCatalog');
 const { getMysqlSslOptions } = require('./mysqlSsl');
 const { ensureTenantSchema } = require('./tenantSchema');
@@ -906,11 +906,42 @@ app.post(
   wrap(async (req, res) => {
     try {
       const businessData = createAiBusinessData(pool, undefined, req.user.shop_id);
-      const message = await answerLocalQuestion({
+      let message = await answerLocalQuestion({
         messages: req.body.messages,
         role: req.user.role,
         businessData,
       });
+      const aiChatKey = process.env.AI_CHAT_API_KEY || process.env.OPENAI_API_KEY;
+      if (message === UNKNOWN_ANSWER && aiChatKey && typeof globalThis.fetch === 'function') {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+          const response = await globalThis.fetch(process.env.AI_CHAT_API_URL || 'https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${aiChatKey}`, 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: process.env.AI_CHAT_MODEL || 'gpt-4o-mini',
+              temperature: 0.2,
+              messages: [
+                {
+                  role: 'system',
+                  content: 'You are the SmartBiz assistant for a small-shop inventory and sales application. Help with general use, explaining business concepts, and clear step-by-step guidance. For live figures or shop-specific records, say to use the supported SmartBiz reports instead of guessing. Never claim that a database record, sale, customer, supplier, payment, stock level, or business action exists unless it is explicitly provided. Keep answers concise and actionable.',
+                },
+                ...req.body.messages.slice(-12),
+              ],
+            }),
+          });
+          if (!response.ok) throw new Error('AI provider request failed');
+          const payload = await response.json();
+          const providerMessage = payload?.choices?.[0]?.message?.content?.trim();
+          if (providerMessage) message = providerMessage;
+        } catch (providerError) {
+          console.error('Optional SmartBiz AI provider request failed:', providerError.message);
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
       res.json({ message });
     } catch (err) {
       if (err.status === 403) return res.status(403).json({ message: err.message });
@@ -1304,6 +1335,8 @@ app.post('/api/inventory/voice/confirm', authenticate, authorize('ADMIN', 'MANAG
     body('items').isArray({ min: 1, max: 50 }).withMessage('Review between 1 and 50 products before confirming.'),
     body('items.*.product_id').isInt({ min: 1 }).withMessage('Select a product from this shop for every entry.'),
     body('items.*.quantity').isInt({ min: 1, max: 1000000 }).withMessage('Each received quantity must be between 1 and 1,000,000.'),
+    body('items.*.purchase_price').optional({ values: 'falsy' }).isFloat({ min: 0, max: 10000000 }).withMessage('Purchase price must be between 0 and 10,000,000.'),
+    body('items.*.selling_price').optional({ values: 'falsy' }).isFloat({ min: 0, max: 10000000 }).withMessage('Selling price must be between 0 and 10,000,000.'),
     body('items.*.expiry_date').optional({ values: 'falsy' })
       .custom((value) => isValidDate(value)).withMessage('Correct each invalid expiry date before confirming.'),
   ],
@@ -1340,6 +1373,17 @@ app.post('/api/inventory/voice/confirm', authenticate, authorize('ADMIN', 'MANAG
             [item.expiryDate, item.expiryDate, item.productId, req.user.shop_id]
           );
         }
+        if (item.purchasePrice !== undefined || item.sellingPrice !== undefined) {
+          await conn.query(
+            `UPDATE products SET
+               purchase_price = CASE WHEN ? IS NULL THEN purchase_price ELSE ? END,
+               selling_price = CASE WHEN ? IS NULL THEN selling_price ELSE ? END
+             WHERE id = ? AND shop_id = ?`,
+            [item.purchasePrice ?? null, item.purchasePrice ?? null,
+              item.sellingPrice ?? null, item.sellingPrice ?? null,
+              item.productId, req.user.shop_id]
+          );
+        }
         await conn.query(
           `INSERT INTO audit_logs (shop_id, user_id, action, entity, entity_id, details, ip_address)
            VALUES (?,?,?,?,?,?,?)`,
@@ -1349,7 +1393,12 @@ app.post('/api/inventory/voice/confirm', authenticate, authorize('ADMIN', 'MANAG
             'VOICE_STOCK_UPDATE',
             'product',
             item.productId,
-            JSON.stringify({ quantity: item.quantity, expiry_date: item.expiryDate }),
+            JSON.stringify({
+              quantity: item.quantity,
+              expiry_date: item.expiryDate,
+              purchase_price: item.purchasePrice ?? null,
+              selling_price: item.sellingPrice ?? null,
+            }),
             req.ip || null,
           ]
         );
